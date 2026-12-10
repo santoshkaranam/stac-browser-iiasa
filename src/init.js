@@ -10,8 +10,10 @@ import { createBootstrap } from 'bootstrap-vue-next/plugins/createBootstrap';
 import { vBToggle } from 'bootstrap-vue-next/directives/BToggle';
 import visible from './directives/visible';
 import WidgetHook from "./plugins/WidgetHook.vue";
+import { installAnalytics } from "./analytics";
 
 export default function init() {
+  installAnalytics();
   return loadDefaultMessages().then(() => {
     // Setup router
     const router = createRouter({

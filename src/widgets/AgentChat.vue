@@ -19,7 +19,7 @@
         <button type="button" class="btn btn-sm agent-icon-btn" :title="$t('agent.clear')" :aria-label="$t('agent.clear')" :disabled="messages.length === 0" @click="clear">
           <BIconTrash />
         </button>
-        <button type="button" class="btn btn-sm agent-icon-btn" :title="$t('agent.close')" :aria-label="$t('agent.close')" @click="open = false">
+        <button type="button" class="btn btn-sm agent-icon-btn" :title="$t('agent.close')" :aria-label="$t('agent.close')" @click="closeChat">
           <BIconXLg />
         </button>
       </header>
@@ -27,7 +27,7 @@
       <div ref="scroller" class="agent-messages" aria-live="polite" @click="onContentClick">
         <div v-if="messages.length === 0" class="agent-intro">
           <p>{{ $t('agent.intro') }}</p>
-          <button v-for="example in examples" :key="example" type="button" class="btn btn-sm btn-outline-primary agent-example" @click="send(example)">
+          <button v-for="example in examples" :key="example" type="button" class="btn btn-sm btn-outline-primary agent-example" @click="send(example, true)">
             {{ example }}
           </button>
         </div>
@@ -50,12 +50,16 @@
             <div v-if="message.content" class="agent-answer styled-description" v-html="render(message.content)" />
             <div v-if="message.collections && message.collections.length > 0" class="agent-collections">
               <span class="text-body-secondary me-1">{{ $t('agent.datasets') }}:</span>
-              <a v-for="c in message.collections" :key="c.id" :href="c.browser_url" class="badge agent-chip" :title="c.title">{{ c.title }}</a>
+              <a
+                v-for="c in message.collections" :key="c.id" :href="c.browser_url" class="badge agent-chip"
+                :title="c.title" data-analytics-ignore
+                @click="trackEvent('ai-chat-dataset-click', { collection: c.id, title: c.title })"
+              >{{ c.title }}</a>
             </div>
             <div v-if="message.error" class="agent-error alert alert-warning py-1 px-2 mb-0">{{ message.error }}</div>
             <button
               v-if="!message.streaming && message.steps.length > 0" type="button"
-              class="btn btn-link btn-sm p-0 agent-steps-toggle" @click="showSteps[i] = !showSteps[i]"
+              class="btn btn-link btn-sm p-0 agent-steps-toggle" @click="toggleSteps(i)"
             >
               <BIconTools class="me-1" />{{ $t('agent.steps', message.steps.length) }}
             </button>
@@ -85,6 +89,7 @@
 import { defineComponent } from 'vue';
 import { mapState } from 'vuex';
 import { renderMarkdown } from './agent-markdown.js';
+import { track } from '../analytics.js';
 import BIconStars from '~icons/bi/stars';
 import BIconTrash from '~icons/bi/trash';
 import BIconXLg from '~icons/bi/x-lg';
@@ -170,8 +175,22 @@ export default defineComponent({
     this.stop();
   },
   methods: {
+    trackEvent(name, data = {}) {
+      track(name, { page: this.url || undefined, ...data });
+    },
     openChat() {
       this.open = true;
+      this.trackEvent('ai-chat-open', { restoredMessages: this.messages.length });
+    },
+    closeChat() {
+      this.open = false;
+      this.trackEvent('ai-chat-close', { messages: this.messages.length });
+    },
+    toggleSteps(i) {
+      this.showSteps[i] = !this.showSteps[i];
+      if (this.showSteps[i]) {
+        this.trackEvent('ai-chat-show-steps');
+      }
     },
     toolLabel(name) {
       const key = `agent.tools.${name}`;
@@ -188,6 +207,7 @@ export default defineComponent({
       }
     },
     clear() {
+      this.trackEvent('ai-chat-clear', { messages: this.messages.length });
       this.stop();
       this.messages = [];
       this.showSteps = {};
@@ -196,6 +216,9 @@ export default defineComponent({
     },
     stop() {
       if (this.controller) {
+        if (this.busy) {
+          this.trackEvent('ai-chat-stop');
+        }
         this.controller.abort();
         this.controller = null;
       }
@@ -218,11 +241,18 @@ export default defineComponent({
         .slice(-MAX_HISTORY)
         .map(m => ({ role: m.role, content: m.content }));
     },
-    async send(text = null) {
+    async send(text = null, isExample = false) {
       const question = (text ?? this.input).trim();
       if (!question || this.busy || !this.endpoint) {
         return;
       }
+      const startTime = Date.now();
+      this.trackEvent('ai-chat-question', {
+        question,
+        example: isExample,
+        turn: this.messages.filter(m => m.role === 'user').length + 1,
+        context: this.contextTitle || undefined
+      });
       this.input = '';
       this.messages.push({ role: 'user', content: question });
       const messages = this.history();
@@ -259,6 +289,16 @@ export default defineComponent({
           reply.error = this.$t('agent.error', { message: error.message });
         }
       } finally {
+        this.trackEvent(reply.error ? 'ai-chat-error' : 'ai-chat-answer', {
+          question,
+          error: reply.error || undefined,
+          durationMs: Date.now() - startTime,
+          answerLength: reply.content.length,
+          steps: reply.steps.length,
+          tools: [...new Set(reply.steps.map(step => step.name))].join(', ') || undefined,
+          failedSteps: reply.steps.filter(step => step.done && !step.ok).length,
+          collections: (reply.collections || []).map(c => c.id).join(', ') || undefined
+        });
         reply.streaming = false;
         if (this.controller === controller) {
           this.controller = null;
@@ -319,6 +359,7 @@ export default defineComponent({
           reply.collections = Array.isArray(event.collections) ? event.collections : [];
           for (const action of event.actions || []) {
             if (action.type === 'navigate') {
+              this.trackEvent('ai-chat-navigate', { url: action.url });
               this.navigate(action.url);
             }
           }
@@ -368,6 +409,9 @@ export default defineComponent({
         return;
       }
       const href = link.getAttribute('href');
+      if (!link.classList.contains('agent-chip')) { // dataset chips are tracked separately
+        this.trackEvent('ai-chat-link-click', { url: href, label: link.textContent });
+      }
       event.preventDefault();
       if (!this.navigate(href)) {
         window.open(href, '_blank', 'noopener,noreferrer');

@@ -4,7 +4,7 @@
       <b-button variant="danger" v-if="requiresAuth" tag="a" tabindex="0" :id="`popover-href-${id}-btn`" @click="handleAuthButton">
         <b-icon-lock /> {{ $t('authentication.required') }}
       </b-button>
-      <b-button v-if="canDownload && !requiresAuth" variant="primary" v-bind="downloadProps" v-on="downloadEvents">
+      <b-button v-if="canDownload && !requiresAuth" variant="primary" v-bind="downloadProps" v-on="downloadEvents" data-analytics-ignore>
         <b-spinner v-if="loading" small />
         <b-icon-box-arrow-up-right v-else-if="browserCanOpenFile" />
         <b-icon-download v-else />
@@ -46,6 +46,7 @@ import { defineAsyncComponent } from 'vue';
 
 import Description from './Description.vue';
 import Utils from '../utils';
+import { track } from '../analytics';
 import { size, URI } from 'stac-js/src/utils.js';
 import { mapGetters, mapState } from 'vuex';
 import AssetActions from '../../assetActions.config';
@@ -188,15 +189,18 @@ export default {
       return this.isAsset && this.isBrowserProtocol && !disableDownloadTypes.includes(this.data?.type);
     },
     downloadEvents() {
-      if (this.canDownload && this.useAltDownloadMethod) {
-        return {
-          click: (event) => {
+      if (!this.canDownload) {
+        return {};
+      }
+      return {
+        click: (event) => {
+          this.trackDownload();
+          if (this.useAltDownloadMethod) {
             event.preventDefault();
             this.altDownload();
           }
-        };
-      }
-      return {};
+        }
+      };
     },
     downloadProps() {
       if (this.canDownload && !this.useAltDownloadMethod) {
@@ -309,6 +313,16 @@ export default {
     }
   },
   methods: {
+    trackDownload() {
+      track(this.browserCanOpenFile ? 'asset-open' : 'asset-download', {
+        asset: this.data?.getKey?.() || this.data?.title,
+        type: this.data?.type,
+        url: this.href,
+        stac: this.$store.state.data?.id,
+        collection: this.$store.state.data?.collection,
+        page: this.$route?.fullPath
+      });
+    },
     async altDownload() {
       if (!window.isSecureContext) {
         window.location.href = this.href;

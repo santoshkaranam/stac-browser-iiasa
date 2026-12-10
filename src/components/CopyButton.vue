@@ -7,6 +7,7 @@
 
 <script>
 import { useClipboard } from '@vueuse/core';
+import { track } from '../analytics';
 import BIconClipboard from '~icons/bi/clipboard';
 import BIconClipboardCheck from '~icons/bi/clipboard-check';
 import BIconClipboardX from '~icons/bi/clipboard-x';
@@ -110,6 +111,7 @@ export default {
         }
         await this.copyToClipboard(this.copyText);
         this.status = true;
+        track('copy', { text: this.copyText, page: window.location.pathname + window.location.hash });
       } catch(error) {
         console.error('Copy failed:', error);
         this.status = false;

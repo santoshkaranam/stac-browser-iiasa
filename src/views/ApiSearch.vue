@@ -77,6 +77,7 @@
 
 <script>
 import Utils from '../utils';
+import { track } from '../analytics';
 import { isObject, size } from 'stac-js/src/utils.js';
 import SearchFilter from '../components/SearchFilter.vue';
 import { TYPES } from '../components/ApiCapabilitiesMixin';
@@ -348,6 +349,12 @@ export default defineComponent({
       }
     },
     async setFilters(filters, reset = false) {
+      track(reset ? 'search-reset' : 'search', {
+        type: this.isCollectionSearch ? 'collections' : 'items',
+        filters: reset ? undefined : Object.fromEntries(
+          Object.entries(filters || {}).filter(([, v]) => v !== null && v !== undefined && !(Array.isArray(v) && v.length === 0))
+        )
+      });
       if (this.isCollectionSearch) {
         this.collectionFilters = filters;
       }
